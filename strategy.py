@@ -127,7 +127,7 @@ def replay(symbol, bars, rules, budget, fee, profile="Balanced"):
     results=[]
     for only in [None,*NAMES]:
         equity=peak=budget
-        draw=trades=wins=0
+        draw=trades=wins=gross=0
         pos=None
         for i in range(LOOKBACK,len(bars)):
             t,o,h,l,c,v=bars[i]
@@ -137,7 +137,7 @@ def replay(symbol, bars, rules, budget, fee, profile="Balanced"):
                 q=rounded(min(size(s,price,min(equity,budget),equity,fee,rules),
                               bars[i-1][5]*.01),rules["quantityDecimals"])
                 if q and enough(q,s["stop"]*(1-SLIP),rules):
-                    pos=dict(s,qty=q,entry=price)
+                    pos=dict(s,qty=q,entry=price,open=o)
             if pos:
                 fill=None
                 if l<=pos["stop"]:
@@ -149,6 +149,7 @@ def replay(symbol, bars, rules, budget, fee, profile="Balanced"):
                 if fill is not None:
                     pnl=pos["qty"]*(fill*(1-SLIP-.001)*(1-fee)-pos["entry"]*(1+fee))
                     equity+=pnl
+                    gross+=pos["qty"]*(fill-pos["open"])
                     trades+=1
                     wins+=pnl>0
                     pos=None
@@ -156,6 +157,7 @@ def replay(symbol, bars, rules, budget, fee, profile="Balanced"):
             peak=max(peak,marked)
             draw=max(draw,100*(1-marked/peak))
         results.append(dict(name=only or "Adaptive",trades=trades,pnl=100*(equity/budget-1),
-                            drawdown=draw,winrate=100*wins/max(1,trades)))
+                            drawdown=draw,winrate=100*wins/max(1,trades),
+                            gross=100*gross/budget,costs=100*(gross-(equity-budget))/budget))
     return dict(symbol=symbol,status="Complete",profile=profile,results=results,
                 hold=100*(bars[-1][4]/bars[LOOKBACK][1]-1), start=bars[LOOKBACK][0],end=bars[-1][0])
