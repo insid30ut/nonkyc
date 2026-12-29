@@ -33,8 +33,8 @@ class PaperOrders:
             raise ValueError("Start paper trading and clear locks before buying.")
         if sym not in s["watch"]:
             raise ValueError("Pair is outside the watchlist.")
-        if not all(self.markets.get(k,{}).get("fresh") and self.feed.fresh(k,now) for k in self.symbols()):
-            raise ValueError("Waiting for fresh watchlist data.")
+        if not all(self.markets.get(k,{}).get("fresh") and self.feed.fresh(k,now) for k in {sym,*(p["symbol"] for p in s["positions"])}):
+            raise ValueError("Waiting for fresh data on this pair and open positions.")
         m=self.markets[sym]
         if not m.get("atr"):
             raise ValueError("Waiting for indicator history.")
@@ -185,7 +185,7 @@ class PaperOrders:
             if sym in self.slots() or sym not in s["watch"]:
                 continue
             m=self.markets[sym]
-            if s["entered"].get(sym,-1)>=m["entryStamp"]:
+            if not m["fresh"] or s["entered"].get(sym,-1)>=m["entryStamp"]:
                 continue
             try:
                 group=self.plan_orders(sym,now)

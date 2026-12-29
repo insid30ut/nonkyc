@@ -201,3 +201,43 @@ def test_recording_replays_the_live_candle(e,tmp_path,monkeypatch):
     monkeypatch.setattr(Engine,"tick",spy)
     replay_books.replay_depth(tmp_path,SYM,40,.2)
     assert seen==[[NOW,101,101,101,101,2]]
+
+
+def pair_with_gap(e):
+    market(e,"XMR_USDT")
+    e.feed.rows["XMR_USDT"].pop(-3)
+    e.s["watch"].append("XMR_USDT")
+
+
+def test_unhealthy_pair_does_not_block_the_others(e,monkeypatch):
+    pair_with_gap(e)
+    e.s["grids"]=[SYM,"XMR_USDT"]
+    e.command("start")
+    e.tick(NOW)
+    e.tick(NOW+2)
+    assert "Gap" in e.markets["XMR_USDT"]["decision"]
+    assert set(e.s["orders"])=={SYM} and e.s["hours"]>0
+
+
+def test_unhealthy_held_pair_still_blocks_entries(e):
+    pair_with_gap(e)
+    e.s["grids"]=[SYM]
+    e.s["positions"]=[dict(symbol="XMR_USDT",qty=.05,basis=5.02,entry=100,strategy="Momentum",cycle=0,
+                           stop=90,target=120,atr=1,mark=100,opened=NOW)]
+    e.s["cash"]=34.98
+    e.command("start")
+    e.tick(NOW)
+    e.tick(NOW+2)
+    assert not e.s["orders"] and e.s["hours"]==0
+    assert "waiting for XMR_USDT" in e.markets[SYM]["decision"]
+    e.s["cooldown"]=NOW+3
+    e.tick(NOW+4)
+    assert e.s["cooldown"]
+
+
+def test_no_entry_or_hours_without_any_healthy_pair(e):
+    e.feed.rows[SYM].pop(-3)
+    e.command("start")
+    e.tick(NOW)
+    e.tick(NOW+2)
+    assert e.s["hours"]==0 and not e.s["orders"]

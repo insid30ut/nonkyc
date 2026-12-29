@@ -157,8 +157,8 @@ class Engine(PaperOrders):
 
     def explain(self,syms,now):
         s=self.s
-        blocked=sorted(k for k in syms if not self.markets[k]["fresh"])
         held={p["symbol"] for p in s["positions"]}
+        blocked=sorted(k for k in held if not self.markets[k]["fresh"])
         for sym,m in self.markets.items():
             if sym not in s["watch"]:
                 decision="Exit only" if sym in held else "Preview only • outside watchlist"
@@ -291,7 +291,10 @@ class Engine(PaperOrders):
         s=self.s
         syms=self.symbols()
         self.markets={sym:self.market(sym,now) for sym in sorted(syms|{PREVIEW})}
-        ok=bool(syms) and all(self.markets[x]["fresh"] for x in syms)
+        # Each pair must be fresh to trade. Every holding must be too, because the
+        # daily loss limit covers them all.
+        ok=(any(self.markets[x]["fresh"] for x in syms)
+            and all(self.markets[p["symbol"]]["fresh"] for p in s["positions"]))
         if ok and s["running"] and not s["emergency"] and not s["cooldown"]:
             if self.last is not None and 0<now-self.last<5:
                 s["hours"]+=(now-self.last)/3600
