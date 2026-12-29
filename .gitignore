@@ -1,0 +1,14 @@
+.venv/
+data/
+web/node_modules/
+.design-*/
+.pytest_cache/
+__pycache__/
+*.tmp
+*.sqlite*
+*.jsonl
+*.previous
+*.log
+.env*
+.playwright-cli/
+*.zip
