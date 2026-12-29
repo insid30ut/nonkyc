@@ -11,7 +11,7 @@ export type State = {
   interval?:number;
   running:boolean;emergency:boolean;cooldown:number;budget:number;cash:number;equity:number;
   reserve:number;reinvest:number;daily:number;hours:number;completed:number;backtested:boolean;
-  protected:boolean;early:boolean;watch:string[];markets:Record<string,Market>;
+  protected:boolean;waived:{time:boolean;trades:boolean};watch:string[];markets:Record<string,Market>;
   positions:{symbol:string;qty:number;entry:number;stop:number;target:number;strategy:string;basis:number}[];
   dayBudget?:number;costBase:number;pending:Record<string,{qty:number;strategy:string}>;
   events:{time:number;message:string}[];

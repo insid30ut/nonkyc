@@ -1,4 +1,5 @@
 import json
+import logging
 import sqlite3
 import time
 import uuid
@@ -10,19 +11,21 @@ from intraday import analyze
 
 VERSION="v4-intraday"
 PREVIEW="BTC_USDT"
+WAIVERS=("time","trades")
+log=logging.getLogger("uvicorn.error")
 
 
 def initial():
     return dict(version=VERSION, running=False, emergency=False, cooldown=0, budget=40.,
                 cash=40., equity=40., reserve=0., reinvest=0., daily=0., day=None, baseline=40.,
-                hours=0., completed=0, backtested=False, protected=False, early=False,
+                hours=0., completed=0, backtested=False, protected=False, waived=dict.fromkeys(WAIVERS,False),
                 watch=[], positions=[], events=[], trades=[], alerts=dict(windows=False,discord=False,email=False),
                 fee=.2, report=None, pending={}, entered={}, costBase=40., tracking=False,
                 orders={},grids=[],lastFillSeq={},profile="Balanced",autoGrid=True)
 
 
 def gates(s):
-    return dict(time=s["hours"]>=336 or s["early"], trades=s["completed"]>=50 or s["early"],
+    return dict(time=s["hours"]>=336 or s["waived"]["time"], trades=s["completed"]>=50 or s["waived"]["trades"],
                 backtest=s["backtested"], safety=not s["emergency"] and not s["cooldown"],
                 protection=False, manualActivation=False)
 
@@ -45,11 +48,14 @@ class Engine(PaperOrders):
         self.last_ok=None
         self.analyzed={}
         self.outages={}
+        self.failure=""
         s=self.s
+        if "waived" not in s:
+            s["waived"]=dict.fromkeys(WAIVERS,s.pop("early",False))
         if s["version"]!=VERSION:
             if "orders" not in s:
                 s.update(orders={},grids=list(s["watch"]),lastFillSeq={},profile="Balanced",autoGrid=True)
-            s["previousValidation"]={k:s[k] for k in ("version","hours","completed","report","early","backtested")}
+            s["previousValidation"]={k:s[k] for k in ("version","hours","completed","report","waived","backtested")}
             self.invalidate()
         if s["pending"]:
             s["pending"].clear()
@@ -62,6 +68,32 @@ class Engine(PaperOrders):
         self.db.execute("REPLACE INTO state VALUES(1,?)",(json.dumps(self.s,allow_nan=False),))
         self.db.commit()
 
+    def rollback(self):
+        """Discard a half-applied tick and return to the last saved ledger."""
+        self.db.rollback()
+        saved=json.loads(self.db.execute("SELECT data FROM state").fetchone()[0])
+        if saved["report"] and saved["report"]["status"]=="Running":
+            saved["report"]=None  # its worker holds the discarded report
+        self.s.clear()
+        self.s.update(saved)
+
+    def step(self,now):
+        """Run one tick. On any error, restore the ledger and lock trading."""
+        outages,analyzed=dict(self.outages),dict(self.analyzed)
+        try:
+            self.tick(now)
+            self.failure=""
+            return True
+        except Exception as exc:
+            if self.failure!=repr(exc):
+                log.exception("Paper engine stopped")
+                self.failure=repr(exc)
+            self.rollback()
+            self.outages,self.analyzed=outages,analyzed
+            if not self.s["emergency"]:
+                self.command("emergency")
+            return False
+
     def log(self,msg,notify=True):
         e=dict(time=time.time(),message=msg)
         self.s["events"]=[e,*self.s["events"][:149]]
@@ -72,7 +104,7 @@ class Engine(PaperOrders):
                     self.db.execute("INSERT INTO alerts(channel,message) VALUES(?,?)",(channel,msg))
 
     def invalidate(self):
-        self.s.update(version=VERSION,hours=0.,completed=0,early=False,backtested=False,report=None)
+        self.s.update(version=VERSION,hours=0.,completed=0,waived=dict.fromkeys(WAIVERS,False),backtested=False,report=None)
         self.last=None
         self.log("New validation run started",False)
 
@@ -223,8 +255,10 @@ class Engine(PaperOrders):
     def sell(self,p,book):
         s=self.s
         sym=p["symbol"]
+        rule=self.feed.rules.get(sym)
+        if not rule:
+            return  # after a restart the book can arrive before the market rules
         self.cancel(sym,"position exiting")
-        rule=self.feed.rules[sym]
         best=max(book.bids)
         if p.get("lastSeq")==book.seq:
             return
@@ -291,7 +325,9 @@ class Engine(PaperOrders):
             book=self.feed.books.get(p["symbol"])
             if book and book.valid(now):
                 p["mark"]=max(book.bids)
-                trigger=p["mark"]<=p["stop"] if s["emergency"] else exit_now(p,p["mark"])
+                if p["mark"]<=p["stop"]:
+                    p["stopped"]=True  # a triggered stop finishes even during Emergency Stop
+                trigger=p.get("stopped") or (not s["emergency"] and exit_now(p,p["mark"]))
                 if trigger:
                     if self.markets[p["symbol"]]["candles"]:
                         s["entered"][p["symbol"]]=int(now//60-1)*60
@@ -304,8 +340,9 @@ class Engine(PaperOrders):
                      dayBudget=self.capital())
         s["daily"]=total-s["baseline"]
         s["equityBeforeTick"]=total
-        reconciled=(s["cash"]>=0 and all(p["qty"]>0 and p["basis"]>0 and not p.get("dust")
-                                          for p in s["positions"]) and not s["pending"])
+        # A reported remainder below the exchange minimum is a known balance. It keeps its slot.
+        reconciled=(s["cash"]>=0 and all(p["qty"]>0 and p["basis"]>0 for p in s["positions"])
+                    and not s["pending"])
         if s["cooldown"] and now>=s["cooldown"] and ok and reconciled and not s["emergency"] and s["daily"]>-.02*s["dayBudget"]:
             s["cooldown"]=0
             self.log("Daily cooldown cleared after safety checks")

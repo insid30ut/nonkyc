@@ -193,7 +193,7 @@ def test_profit(e):
 @pytest.mark.parametrize("hours,n,waived,ready",[(335,50,False,False),(336,49,False,False),
     (336,50,False,True),(0,0,True,True),(0,50,True,True),(336,0,True,True)])
 def test_validation(hours,n,waived,ready):
-    g=gates(dict(initial(),hours=hours,completed=n,early=waived))
+    g=gates(dict(initial(),hours=hours,completed=n,waived=dict(time=waived,trades=waived)))
     assert (g["time"] and g["trades"])==ready
     assert not g["protection"] and not g["backtest"] and not g["manualActivation"]
 
@@ -212,7 +212,7 @@ def test_api(tmp_path):
         assert post("override",confirm=True).is_success
         assert post("live",confirm=True).status_code==400
         assert post("settings",budget=20,reinvest=50,fee=.25).is_success
-        assert not c.get("/api/state").json()["early"]
+        assert not any(c.get("/api/state").json()["waived"].values())
         assert post("start").is_success
         assert post("emergency").is_success
         assert not post("start").is_success

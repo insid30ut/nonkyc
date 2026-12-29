@@ -127,7 +127,8 @@ export function Research({s,act}:Props){
       <div className="grid two"><Meter name="Connected hours" value={s.hours} total={336}/><Meter name="Closed positions" value={s.completed} total={50}/></div>
       {[[s.backtested,'Historical backtest complete'],[s.protected,'Exchange-hosted stops verified'],[false,'Manual live activation']].map(([ok,name])=><p key={String(name)} className="row">{ok?<Check className="positive"/>:<Clock3/>}{name}</p>)}
       <p>Live orders remain disabled until exchange-hosted protection is verified. A waiver only skips the two paper targets and never starts live trading.</p>
-      <button disabled={s.early||(s.hours>=336&&s.completed>=50)} onClick={()=>confirm('Waive the 336-hour and 50-position paper minimums? This records your choice without enabling live trading.')&&act('override',{confirm:true},'Waiver recorded')}>{s.early?'Waiver recorded':'Waive paper minimums'}</button>
+      <div className="row">{([['time','336-hour',s.hours>=336,fmt(s.hours)+' of 336 hours'],['trades','50-position',s.completed>=50,s.completed+' of 50 closed positions']] as const).map(([key,name,met,progress])=>
+        <button key={key} disabled={met||s.waived?.[key]} onClick={()=>confirm('Waive the '+name+' paper minimum? Progress is '+progress+'. This records your choice without enabling live trading.')&&act('override',{confirm:true,targets:[key]},'Waiver recorded')}>{met?name+' minimum met':s.waived?.[key]?name+' waiver recorded':'Waive '+name+' minimum'}</button>)}</div>
     </div></Panel>
   </>
 }
