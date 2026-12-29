@@ -91,6 +91,19 @@ class Tape:
         return result
 
 
+def fill_quiet(rows):
+    """NonKYC omits a candle when nothing trades. Restore up to three in a row.
+
+    A longer hole could be an outage, so it stays a gap and blocks entries."""
+    out=[]
+    for row in rows:
+        if out and row[0]-out[-1][0]<=1200:
+            close=out[-1][4]
+            out+=[[t,*[close]*4,0.] for t in range(out[-1][0]+300,row[0],300)]
+        out.append(row)
+    return out
+
+
 def rolling(rows,live,now):
     """Closed candles plus the forming one, with volume over the last five minutes."""
     if not live or not rows:

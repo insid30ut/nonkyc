@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 from websockets.asyncio.client import connect
 from strategy import BAR
-from intraday import Tape
+from intraday import Tape, fill_quiet
 
 HISTORY=4500
 ROOT="https://api.nonkyc.io/api/v2/market/"
@@ -104,7 +104,7 @@ class Feed:
             merged={r[0]:r for r in self.rows[symbol]}
             merged.update((r[0],r) for r in rows)
             rows=[merged[t] for t in sorted(merged)]
-        self.rows[symbol]=rows[-HISTORY:]
+        self.rows[symbol]=fill_quiet(rows)[-HISTORY:]
         self.errors.pop(symbol,None)
 
     def sync(self,symbol,now):

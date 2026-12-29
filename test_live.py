@@ -5,7 +5,7 @@ import time
 import pytest
 
 from engine import Engine
-from intraday import Tape, rolling
+from intraday import Tape, fill_quiet, rolling
 from market import Feed
 from test_grid import market
 from test_vector import NOW, SYM
@@ -241,3 +241,27 @@ def test_no_entry_or_hours_without_any_healthy_pair(e):
     e.tick(NOW)
     e.tick(NOW+2)
     assert e.s["hours"]==0 and not e.s["orders"]
+
+
+def test_short_quiet_gap_in_history_is_filled():
+    rows=[[NOW,1,2,1,2,5],[NOW+900,3,4,3,4,6]]
+    assert fill_quiet(rows)==[rows[0],[NOW+300,2,2,2,2,0.],[NOW+600,2,2,2,2,0.],rows[1]]
+
+
+def test_long_gap_in_history_stays_a_gap():
+    rows=[[NOW,1,2,1,2,5],[NOW+1500,3,4,3,4,6]]
+    assert fill_quiet(rows)==rows
+
+
+def test_pair_with_a_skipped_exchange_candle_is_usable(e,monkeypatch):
+    raw=[r for r in e.feed.rows[SYM] if r[0]!=NOW-3000]
+    async def get(path,**params):
+        if path=="info":
+            return dict(e.feed.rules[SYM],symbol="BTC/USDT")
+        return dict(bars=[dict(time=r[0]*1000,open=r[1],high=r[2],low=r[3],close=r[4],volume=r[5]) for r in raw])
+    monkeypatch.setattr(e.feed,"get",get)
+    monkeypatch.setattr(time,"time",lambda:NOW+3)
+    e.feed.confirmed.clear()
+    asyncio.run(e.feed.refresh(SYM))
+    e.tick(NOW+3)
+    assert e.markets[SYM]["fresh"]

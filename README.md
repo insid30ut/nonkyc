@@ -13,7 +13,7 @@ Vector runs a local **paper trading** dashboard with public NonKYC spot data. No
 
 ## Live data and decision timing
 
-The order book and trades arrive over WebSocket connections that reconnect by themselves. The trade stream also builds the forming five-minute candle and closes it at the boundary, so signals do not wait for the exchange to publish history. Quiet markets stay live with unchanged-price candles because the sequenced stream shows that nothing traded. REST history then confirms each candle and replaces the local copy. If the stream drops, no candle is invented: new entries stop until data is complete again, while exits continue on a valid order book.
+The order book and trades arrive over WebSocket connections that reconnect by themselves. The trade stream also builds the forming five-minute candle and closes it at the boundary, so signals do not wait for the exchange to publish history. Quiet markets stay live with unchanged-price candles because the sequenced stream shows that nothing traded. NonKYC omits candles from its history when nothing trades, so up to three missing in a row are restored the same way. A longer hole still counts as a gap and pauses entries on that pair. REST history then confirms each candle and replaces the local copy. If the stream drops, no candle is invented: new entries stop until data is complete again, while exits continue on a valid order book.
 
 Balanced and Active check every signal about every two seconds, including inside the forming candle. A signal must hold for ten seconds before a paper entry, with at most one signal entry per pair per minute. After a losing exit that pair waits for the next five-minute candle. Conservative still waits for closed 15-minute candles. More trades also mean more fees, and the Research replay only covers closed candles. Use replay_books.py for recordings that include the forming candle.
 
@@ -76,6 +76,8 @@ Order book recordings rotate per symbol at about 8 MB with one previous segment.
 ```powershell
 .\.venv\Scripts\python.exe replay_books.py BTC_USDT --capital 40 --fee 0.2
 .\.venv\Scripts\python.exe -m pytest -q
+# Check the live feed for 12 minutes in a throwaway ledger
+.\.venv\Scripts\python.exe soak.py XRP_USDT XMR_USDT
 # Include the public network smoke test
 $env:VECTOR_CHECK_PUBLIC = "1"
 .\.venv\Scripts\python.exe -m pytest -q
