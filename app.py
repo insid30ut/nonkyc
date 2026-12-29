@@ -1,7 +1,6 @@
 import asyncio
 import contextlib
 import hmac
-import logging
 import math
 import os
 from pathlib import Path
@@ -15,13 +14,12 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from engine import Engine, PREVIEW
+from engine import Engine, PREVIEW, WAIVERS
 from market import Feed
 from strategy import replay, LOOKBACK, PROFILES, profile_bars
 import notifications
 
 BASE=Path(__file__).resolve().parent
-log=logging.getLogger("uvicorn.error")
 
 
 @contextlib.contextmanager
@@ -47,11 +45,7 @@ async def run(e):
                     task.cancel()
             for sym in sorted(desired-tasks.keys()):
                 tasks[sym]=[asyncio.create_task(fn(sym)) for fn in (e.feed.poll,e.feed.stream,e.feed.trade_stream)]
-            try:
-                e.tick(time.time())
-            except Exception:
-                log.exception("Paper engine paused")
-                e.command("emergency")
+            if not e.step(time.time()):
                 await asyncio.sleep(15)
             await asyncio.sleep(2)
     finally:
@@ -207,8 +201,11 @@ def create_app(folder,password,port,online=True,launch=False):
                         e.db.execute("DELETE FROM alerts WHERE channel=?",(key,))
                 e.log("Notification preferences saved",False)
             elif action=="override" and body.get("confirm") is True:
-                s["early"]=True
-                e.log(f"Paper minimums waived at {s['hours']:.2f} hours and {s['completed']} closes. Live remains locked.",False)
+                targets=body.get("targets",list(WAIVERS))
+                if not isinstance(targets,list) or not targets or any(t not in WAIVERS for t in targets):
+                    raise ValueError("Choose the time minimum, the trade minimum or both.")
+                s["waived"].update(dict.fromkeys(targets,True))
+                e.log(f"Paper minimum waived ({' and '.join(targets)}) at {s['hours']:.2f} hours and {s['completed']} closes. Live remains locked.",False)
             elif action=="backtest":
                 if len(profile_bars(e.feed.rows.get(symbol,[]),s["profile"]))<=LOOKBACK or symbol not in e.symbols()|{PREVIEW}:
                     raise ValueError(f"Wait for at least {LOOKBACK+1} closed candles on a tracked pair.")
