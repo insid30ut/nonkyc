@@ -41,6 +41,29 @@ The Research screen compares each strategy with the adaptive selector on up to 4
 
 In an earlier **15-minute** BTC/USDT replay of 1,499 closed candles (last candle opened 2026-12-29 04:00 UTC), the adaptive rule lost about 4.08% across 27 simulated trades, with 4.41% drawdown. Holding gained about 4.02%. This short sample does not support a claim of profitability.
 
+### Held-out check, December 2026
+
+About 15.6 days of saved 5-minute candles (13 to 29 December) for four pairs, Balanced profile, 40 USDT, 0.2% fee and 0.2% friction per side. Figures are the adaptive rule's return on the whole budget. Each pair is replayed alone.
+
+| Pair | First 60% | Last 40% | Holding, last 40%, full budget | Holding, last 40%, 20% of budget |
+|---|---|---|---|---|
+| SOL/USDT | -2.05% | -4.31% | -2.0% | -0.4% |
+| XRP/USDT | -2.06% | -1.29% | -1.7% | -0.3% |
+| XBT/USDT | +7.21% | -6.89% | -34.4% | -6.9% |
+| BELLS/USDT | -0.20% | -0.27% | +33.2% | +6.6% |
+
+XBT/USDT on NonKYC is Bitcoin Blake2B, not Bitcoin. Its large rally produced all of the early profit.
+
+A round trip costs about 0.8% of the position. Average price movement per trade before costs was +0.3% to +0.5% on SOL and XRP in the first part, and zero or negative on every pair in the last part. There was no edge to cover the costs.
+
+A rule requiring net reward of at least net risk was selected from 72 variants on the first part by a rule fixed in advance (+8.38% summed over the pairs, against +2.90%). On the last part it lost 4.91% against 12.76%, but only by making 15 trades instead of 62. Its average trade was worse, so it was not adopted. That last part has now been used. Test the next idea on new data.
+
+`evaluate.py` repeats this split. `--fetch` first downloads longer history from the public API into the data folder.
+
+```powershell
+.\.venv\Scripts\python.exe evaluate.py SOL_USDT XRP_USDT --fetch 180
+```
+
 Forward paper trading uses a public order book. It reserves entries for the next engine tick, caps entry fills at the available best ask, cancels the remainder and walks visible bids for exits. It applies 0.1% extra friction each way plus the configured fee in quote currency. It cannot model all latency, competing orders, impact, price gaps or outages. It rounds sizes to market precision, rejects trades below minimums and reports unsellable remainders. No outside holdings are imported.
 
 Up to three positions count toward the cap, including pending entries and exit-only holdings. Each entry is capped at 20% of the active budget and aims to risk at most 0.5% including costs. Losses can exceed this. A 2% daily equity decline including fees and unrealized changes suspends entries for at least 24 hours, using UTC days. A healthy feed and reconciled paper balances are required to resume. Emergency Stop overrides cooldown recovery. Realized gains restore earlier losses first. Excess profit goes to the reserve unless reinvestment is enabled. The equity metric excludes reserves.
