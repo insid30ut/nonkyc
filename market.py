@@ -10,6 +10,7 @@ from websockets.asyncio.client import connect
 from strategy import BAR
 from intraday import Tape
 
+HISTORY=4500
 ROOT="https://api.nonkyc.io/api/v2/market/"
 
 
@@ -66,6 +67,7 @@ class Feed:
         self.errors={}
         self.stream_error={}
         self.last_book={}
+        self.confirmed={}  # newest candle received from the exchange's history
         self.lock=asyncio.Lock()
         self.next=0
 
@@ -87,21 +89,59 @@ class Feed:
             raise ValueError("Symbol mismatch")
         self.rules[symbol]=rule
         self.checked[symbol]=time.time()
-        raw=await self.get("candles",symbol=symbol,resolution=BAR//60,countBack=4500,firstDataRequest=1)
+        old=self.rows.get(symbol,[])
+        recent=old and time.time()-self.confirmed.get(symbol,0)<40*BAR
+        raw=await self.get("candles",symbol=symbol,resolution=BAR//60,
+                           countBack=48 if recent else HISTORY,firstDataRequest=1)
         now=time.time()
         rows=sorted([[int(b["time"])//1000,*[float(b[k]) for k in ("open","high","low","close","volume")]]
                      for b in raw["bars"] if b["time"]/1000+BAR<=now])
         if not rows:
             raise ValueError("No history")
-        self.rows[symbol]=rows
+        self.confirmed[symbol]=rows[-1][0]
+        if recent:
+            # Reload in case trades closed another candle during the request.
+            merged={r[0]:r for r in self.rows[symbol]}
+            merged.update((r[0],r) for r in rows)
+            rows=[merged[t] for t in sorted(merged)]
+        self.rows[symbol]=rows[-HISTORY:]
         self.errors.pop(symbol,None)
+
+    def sync(self,symbol,now):
+        """Close candles from the trade stream until exchange history confirms them."""
+        tape=self.tapes.get(symbol)
+        rows=self.rows.get(symbol)
+        if not rows or symbol not in self.confirmed or not tape or not tape.connected:
+            return
+        cut=self.confirmed[symbol]
+        local={r[0]:r for r in rows if r[0]>cut}
+        out=[r for r in rows if r[0]<=cut]
+        t=cut+BAR
+        while out and t+BAR<=now:
+            bar=tape.bar(t,out[-1][4]) or local.get(t)
+            if not bar:
+                break
+            out.append(bar)
+            t+=BAR
+        self.rows[symbol]=out[-HISTORY:]
+
+    def live(self,symbol,now):
+        """The candle still forming, or None while it can't be known in full."""
+        self.sync(symbol,now)
+        tape=self.tapes.get(symbol)
+        rows=self.rows.get(symbol)
+        start=int(now//BAR)*BAR
+        if not tape or not tape.connected or not rows or rows[-1][0]!=start-BAR:
+            return None
+        return tape.bar(start,rows[-1][4])
 
     async def poll(self,symbol):
         while True:
             try:
                 await self.refresh(symbol)
                 now=time.time()
-                # Poll shortly after each close. Retry delayed candle publication.
+                self.sync(symbol,now)
+                # Confirm each close. Retry only if trades couldn't supply the candle.
                 await asyncio.sleep(20 if now-self.rows[symbol][-1][0]>=2*BAR else BAR+2-now%BAR)
             except Exception as e:
                 self.errors[symbol]=type(e).__name__
@@ -164,6 +204,32 @@ class Feed:
             finally:
                 book.stamp=0
 
+    async def read_trades(self,ws,symbol,tape):
+        request_id=0
+        while True:
+            # Ask again when the market is idle. The connection stays in use, and
+            # the snapshot proves that no trade was missed.
+            request_id+=1
+            await ws.send(json.dumps(dict(method="subscribeTrades",id=request_id,params=dict(symbol=symbol))))
+            waiting=True
+            while True:
+                try:
+                    raw=await asyncio.wait_for(ws.recv(),10 if waiting else 45)
+                except asyncio.TimeoutError:
+                    if waiting:
+                        raise
+                    break
+                msg=json.loads(raw)
+                if msg.get("error"):
+                    raise ValueError("Trade subscription rejected")
+                if msg.get("method") not in ("snapshotTrades","updateTrades"):
+                    continue
+                if msg["params"]["symbol"].replace("/","_")!=symbol:
+                    raise ValueError("Unexpected trade symbol")
+                tape.apply(msg,time.time())
+                if msg["method"]=="snapshotTrades":
+                    waiting=False
+
     async def trade_stream(self,symbol):
         tape=self.tapes[symbol]=Tape()
         delay=2
@@ -172,19 +238,12 @@ class Feed:
                 try:
                     async with connect("wss://ws.nonkyc.io",open_timeout=10,close_timeout=2,
                                        ping_interval=15,ping_timeout=10) as ws:
-                        await ws.send(json.dumps(dict(method="subscribeTrades",id=1,params=dict(symbol=symbol))))
-                        while True:
-                            msg=json.loads(await asyncio.wait_for(ws.recv(),120 if tape.connected else 10))
-                            if msg.get("error"):
-                                delay=90
-                                raise ValueError("Trade subscription rejected")
-                            if msg.get("method") not in ("snapshotTrades","updateTrades"):
-                                continue
-                            if msg["params"]["symbol"].replace("/","_")!=symbol:
-                                raise ValueError("Unexpected trade symbol")
-                            tape.apply(msg,time.time())
-                            delay=2
+                        await self.read_trades(ws,symbol,tape)
                 except Exception as exc:
+                    if tape.connected:
+                        delay=2
+                    if str(exc)=="Trade subscription rejected":
+                        delay=90
                     tape.connected=False
                     tape.error="Reconnecting • "+(str(exc) if type(exc)==ValueError else type(exc).__name__)
                     await asyncio.sleep(delay)
@@ -195,6 +254,7 @@ class Feed:
                 self.tapes.pop(symbol,None)
 
     def issue(self,symbol,now):
+        self.sync(symbol,now)
         rows=self.rows.get(symbol)
         rule=self.rules.get(symbol,{})
         if symbol in self.stream_error:
@@ -224,4 +284,4 @@ class Feed:
             path.replace(path.with_suffix(".previous"))
         with path.open("a") as out:
             out.write(json.dumps([now,book.seq,sorted(book.bids.items(),reverse=True)[:10],
-                                  sorted(book.asks.items())[:10]])+"\n")
+                                  sorted(book.asks.items())[:10],self.live(symbol,now)])+"\n")

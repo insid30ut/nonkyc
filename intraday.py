@@ -15,6 +15,7 @@ class Tape:
         self.start=0
         self.revision=0
         self.cached=None
+        self.fives=None
 
     def apply(self,frame,now):
         p=frame["params"]
@@ -51,6 +52,23 @@ class Tape:
             self.start=latest[0][1][0]/1000
         self.revision+=1
 
+    def bar(self,start,previous):
+        """The 5m candle from confirmed trades. None if its trades are incomplete."""
+        if start<self.start:
+            return None
+        if not self.fives or self.fives[0]!=self.revision:
+            bars={}
+            for ts,px,qty,_ in sorted(self.trades.values(),key=lambda trade:trade[0]):
+                t=ts//300000*300
+                b=bars.setdefault(t,[t,px,px,px,px,0.])
+                b[2]=max(b[2],px)
+                b[3]=min(b[3],px)
+                b[4]=px
+                b[5]+=qty
+            self.fives=(self.revision,bars)
+        # The sequenced stream proves that nothing traded, so the price is unchanged.
+        return list(self.fives[1].get(start) or [start,*[previous]*4,0.])
+
     def candles(self,now):
         key=(int(now)//5,self.revision)
         if self.cached and self.cached[0]==key:
@@ -71,6 +89,14 @@ class Tape:
         result={str(sec):list(rows.values())[-180:] for sec,rows in groups.items()}
         self.cached=(key,result)
         return result
+
+
+def rolling(rows,live,now):
+    """Closed candles plus the forming one, with volume over the last five minutes."""
+    if not live or not rows:
+        return rows
+    left=max(0,1-(now-live[0])/300)
+    return [*rows,[*live[:5],live[5]+rows[-1][5]*left]]
 
 
 def aggregate(rows,seconds):

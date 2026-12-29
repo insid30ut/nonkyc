@@ -36,10 +36,12 @@ def replay_depth(folder,symbol,capital,fee):
                     for line in fh:
                         if not line.endswith("\n"):
                             break
-                        now,b.seq,bids,asks=json.loads(line)
+                        now,b.seq,bids,asks,*live=json.loads(line)
                         end=bisect_right(times,now)
                         if end<LOOKBACK or now-times[end-1]>=BAR:
                             continue
+                        # Older recordings hold no forming candle and replay closed bars only.
+                        f.live=lambda *_,bar=live[0] if live else None:bar
                         f.rows[symbol]=rows[end-LOOKBACK:end]
                         b.bids,b.asks=dict(bids),dict(asks)
                         f.checked[symbol]=b.stamp=now

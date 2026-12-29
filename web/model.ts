@@ -1,6 +1,6 @@
 export type Market = {
   fast?:{frames:Record<string,number[][]>;last:number;connected:boolean;depth:number|null;flow:number|null;volume:number|null;reason:string;signal:string;score:number;scores:Record<string,number>};
-  updated?:number;decision?:string;
+  live?:number[]|null;intrabar?:boolean;updated?:number;decision?:string;
   price:number;change:number;fresh:boolean;reason:string;strategy:string;score:number;
   scores:Record<string,number>;candles:number[][];
 }

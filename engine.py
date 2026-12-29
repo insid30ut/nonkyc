@@ -6,9 +6,10 @@ from pathlib import Path
 
 from strategy import setup, size, exit_now, enough, rounded, SLIP, PROFILES, profile_bars
 from orders import PaperOrders, LadderTooSmall
-from intraday import analyze
+from intraday import analyze, rolling
 
-VERSION="v4-intraday"
+VERSION="v5-live"
+CONFIRM=10  # seconds a signal in a forming candle must hold before an entry
 PREVIEW="BTC_USDT"
 
 
@@ -45,6 +46,7 @@ class Engine(PaperOrders):
         self.last_ok=None
         self.analyzed={}
         self.outages={}
+        self.held={}
         s=self.s
         if s["version"]!=VERSION:
             if "orders" not in s:
@@ -106,6 +108,7 @@ class Engine(PaperOrders):
 
     def market(self,sym,now):
         f=self.feed
+        live=f.live(sym,now)
         rows=f.rows.get(sym,[])
         book=f.books.get(sym)
         rule=f.rules.get(sym,{})
@@ -118,8 +121,20 @@ class Engine(PaperOrders):
         profile=self.s["profile"]
         rows=profile_bars(rows,profile)
         interval=PROFILES[profile][1]
-        signal=setup(rows,spread,None,profile)
         issue=f.issue(sym,now)
+        intrabar=bool(live) and profile!="Conservative"
+        signal=setup(rolling(rows,live,now) if intrabar else rows,spread,None,profile)
+        if intrabar and not issue and not signal["reason"]:
+            name,since=self.held.get(sym,("",now))
+            if name!=signal["strategy"]:
+                since=now
+            self.held[sym]=(signal["strategy"],since)
+            if now-since<CONFIRM:
+                signal["reason"]="Confirming live signal"
+            else:
+                signal["fastEntry"]=True
+        else:
+            self.held.pop(sym,None)
         if not issue and (not rows or now-rows[-1][0]>=2*interval):
             issue="Waiting for the latest strategy candle"
         if not issue and signal["reason"].startswith("Gap in"):
@@ -138,7 +153,7 @@ class Engine(PaperOrders):
         if signal.get("fastEntry"):
             stamp=int(now//60-1)*60
         return dict(signal,fast=fast,entryStamp=stamp,price=price,change=float(rule.get("changePercent") or 0),
-                    fresh=not issue,updated=updated,candles=rows[-7*86400//interval:])
+                    fresh=not issue,updated=updated,live=live,intrabar=intrabar,candles=rows[-7*86400//interval:])
 
     def explain(self,syms,now):
         s=self.s
@@ -182,7 +197,7 @@ class Engine(PaperOrders):
                 self.log(f"{sym} • market data restored",False)
             stamp=int(now//60)*60 if m["fast"] and s["profile"]!="Conservative" else m["candles"][-1][0]
             if s["running"] and self.analyzed.get(sym)!=stamp:
-                label="1m" if m.get("fastEntry") else str(PROFILES[s["profile"]][1]//60)+"m"
+                label="Live" if m["intrabar"] else str(PROFILES[s["profile"]][1]//60)+"m"
                 detail=" • "+m["fast"]["reason"] if m["fast"] else ""
                 self.log(f'{sym} • {label} • {m["strategy"] or "Warming up"} {m["score"]}/100 • {decision}{detail}',False)
                 self.analyzed[sym]=stamp
@@ -296,6 +311,9 @@ class Engine(PaperOrders):
                     if self.markets[p["symbol"]]["candles"]:
                         s["entered"][p["symbol"]]=int(now//60-1)*60
                     self.sell(p,book)
+                    if p not in s["positions"] and s["trades"][0]["pnl"]<0:
+                        # Do not chase a losing setup inside the same 5m candle.
+                        s["entered"][p["symbol"]]=int(now//300)*300+180
         s["equity"]=s["cash"]+sum(p["qty"]*p["mark"] for p in s["positions"])
         total=s["equity"]+s["reserve"]
         day=int(now//86400)

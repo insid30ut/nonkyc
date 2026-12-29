@@ -11,6 +11,12 @@ Vector runs a local **paper trading** dashboard with public NonKYC spot data. No
 5. In Research, select a pair and run a historical replay. Press Start bot for forward paper trading. The engine can skip every trade. See Watchlist for scores and reasons. The Activity page exports the latest 250 fills. Older events are in SQLite.
 6. Pause stops entries and allows exit management. Emergency Stop cancels paper entries, stops strategies and preserves existing stop levels. Reset leaves the engine paused. Closing a tab leaves the service running. Press Ctrl+C in the console to shut it down. A running paper session resumes on relaunch after fresh data arrives. While offline, the simulator cannot fill stops or send alerts.
 
+## Live data and decision timing
+
+The order book and trades arrive over WebSocket connections that reconnect by themselves. The trade stream also builds the forming five-minute candle and closes it at the boundary, so signals do not wait for the exchange to publish history. Quiet markets stay live with unchanged-price candles because the sequenced stream shows that nothing traded. REST history then confirms each candle and replaces the local copy. If the stream drops, no candle is invented: new entries stop until data is complete again, while exits continue on a valid order book.
+
+Balanced and Active check every signal about every two seconds, including inside the forming candle. A signal must hold for ten seconds before a paper entry, with at most one signal entry per pair per minute. After a losing exit that pair waits for the next five-minute candle. Conservative still waits for closed 15-minute candles. More trades also mean more fees, and the Research replay only covers closed candles. Use replay_books.py for recordings that include the forming candle.
+
 ## Paper limit orders
 
 At the first upgrade to the grid engine, existing pairs including BELLS/USDT are armed too. New pairs join the automatic grid by default. Adding a pair while paused queues the request for the next start. No exchange orders are sent.
@@ -19,7 +25,7 @@ The engine checks the whole watchlist on each tick. It ranks eligible signal ent
 
 The grid tries four prices below the midpoint at 1, 3, 6 and 10 times a volatility step of 0.5% to 1.8%. It sizes the entire group against one 20% allocation and one 0.5% planned loss budget. If necessary it tries fewer levels, with at least two. Open paper orders shows the amount reserved, limits, distance to market, stops and expiration. The chart labels each limit B1, B2 and so on.
 
-The simulator requires an observed ask at or below the limit. It fills at most one rung per book sequence and drops any unfilled part of a partially executed rung. Fills update a single weighted entry. Additional fills create staggered profit exits where minimums permit. The first exit cancels remaining buys. Stops and sharp declines can also cancel orders. Unfilled automatic ladders refresh after 30 minutes or a 2.5% upward move. After the first strategy candle closes, a qualifying signal can replace an untouched ladder for that pair.
+The simulator requires an observed ask at or below the limit. It fills at most one rung per book sequence and drops any unfilled part of a partially executed rung. Fills update a single weighted entry. Additional fills create staggered profit exits where minimums permit. The first exit cancels remaining buys. Stops and sharp declines can also cancel orders. Unfilled automatic ladders refresh after 30 minutes or a 2.5% upward move. After a minute, a qualifying live signal can replace an untouched ladder for that pair.
 
 Watchlist lets you replace unfilled buys with **Buy now**, **Set limit buy** or **Auto-place buys**. Manual amounts are ceilings including fees. A manual limit expires after 24 hours. Manual orders disable that pair’s automatic grid. **Cancel buys** disables its grid and clears outstanding buys. Future strategy signals remain eligible. Pause, Emergency Stop and daily lock cancel buys. Active grids can re-arm on resume. Resting orders survive normal restarts.
 

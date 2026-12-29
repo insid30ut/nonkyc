@@ -17,7 +17,8 @@ export function Chart({s,symbol,select}: {s:State; symbol:string;select:(v:strin
   const market=s.markets[symbol]
   const frame=market?.fast&&seconds?seconds:s.interval??900
   const hour=3600/frame
-  const source=(seconds&&market?.fast?market.fast.frames[String(seconds)]:market?.candles)||[]
+  const closed=(seconds&&market?.fast?market.fast.frames[String(seconds)]:market?.candles)||[]
+  const source=frame===300&&market?.live?[...closed,market.live]:closed
   const times=new Map([['6H',6*hour],['12H',12*hour],['1D',24*hour],['3D',72*hour],['7D',168*hour]])
   const data=seconds?source.slice(-120):source.slice(-times.get(period)!)
   const n=data.length
@@ -58,7 +59,7 @@ export function Chart({s,symbol,select}: {s:State; symbol:string;select:(v:strin
     <div className="row quote">
       <strong>{price(last||market?.price)}</strong>
       {n>1&&<span className={delta<0?'down':'up'}>{change(delta)}%</span>}
-      <small>{frame<60?frame+'s':frame===3600?'1h':frame/60+'m'} {market?.fresh&&(frame>=300||market.fast?.connected)?'close':'delayed'} · {n} bars</small>
+      <small>{frame<60?frame+'s':frame===3600?'1h':frame/60+'m'} {market?.fresh&&(frame>=300||market.fast?.connected)?(frame===300&&market.live?'live':'close'):'delayed'} · {n} bars</small>
     </div>
     <div className="plot" ref={box}>
       {n<2?<div className="empty"><Activity/><div>Waiting for {pair(symbol)} market data</div></div>:

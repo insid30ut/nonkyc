@@ -36,7 +36,7 @@ function Analysis({s,symbol,offline}:{s:State;symbol:string;offline:boolean}){
     <div><small>{pair(symbol)} · {m?.strategy||'Analysis'} {m?.fresh?m.score+'/100':''}</small>
       <b>{offline?'Disconnected • last known data':!s.interval?'Restart Vector to enable 5m analysis':m?.decision||'Loading market data'}</b></div>
     <div><small>Last book update</small><b>{update?new Date(update*1000).toLocaleTimeString()+' · '+Math.max(0,now-Math.floor(update))+'s ago':'Waiting'}</b></div>
-    <div><small>Next {interval/60}m evaluation</small><b className="positive">{offline?'Offline':stale?'Awaiting close data':clock(Math.floor(left/60))+':'+clock(left%60)}</b></div>
+    <div><small>{m?.intrabar?'Checking signals live · candle closes in':`Next ${interval/60}m evaluation`}</small><b className="positive">{offline?'Offline':stale?'Awaiting close data':clock(Math.floor(left/60))+':'+clock(left%60)}</b></div>
   </section>
   {f&&<section className="pulse">
     <div><small>Trade stream</small><b>{!offline&&f.connected?'Connected':'Offline'} · {f.last?Math.max(0,now-Math.floor(f.last))+'s ago':'Waiting'}</b></div>
