@@ -45,8 +45,7 @@ async def run(e):
                     task.cancel()
             for sym in sorted(desired-tasks.keys()):
                 tasks[sym]=[asyncio.create_task(fn(sym)) for fn in (e.feed.poll,e.feed.stream,e.feed.trade_stream)]
-            if not e.step(time.time()):
-                await asyncio.sleep(15)
+            e.step(time.time())  # after an error, keep checking stops at the usual pace
             await asyncio.sleep(2)
     finally:
         for pair in tasks.values():

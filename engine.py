@@ -48,6 +48,7 @@ class Engine(PaperOrders):
         self.last_ok=None
         self.analyzed={}
         self.outages={}
+        self.failure=""
         s=self.s
         if "waived" not in s:
             s["waived"]=dict.fromkeys(WAIVERS,s.pop("early",False))
@@ -78,12 +79,17 @@ class Engine(PaperOrders):
 
     def step(self,now):
         """Run one tick. On any error, restore the ledger and lock trading."""
+        outages,analyzed=dict(self.outages),dict(self.analyzed)
         try:
             self.tick(now)
+            self.failure=""
             return True
-        except Exception:
-            log.exception("Paper engine stopped")
+        except Exception as exc:
+            if self.failure!=repr(exc):
+                log.exception("Paper engine stopped")
+                self.failure=repr(exc)
             self.rollback()
+            self.outages,self.analyzed=outages,analyzed
             if not self.s["emergency"]:
                 self.command("emergency")
             return False

@@ -1,7 +1,9 @@
 """Money and safety rules from the approved plan."""
+import asyncio
 import pytest
 from fastapi.testclient import TestClient
 import engine
+import app as service
 from app import create_app
 from engine import Engine,gates,initial
 from market import Feed
@@ -86,6 +88,38 @@ def test_repeated_failures_alert_once(e,monkeypatch):
     e.step(NOW)
     e.step(NOW+15)
     assert e.db.execute("SELECT count(*) FROM alerts").fetchone()[0]==1
+
+
+def test_failed_tick_keeps_the_outage_alert_for_the_next_tick(e,monkeypatch):
+    e.command("start")
+    e.tick(NOW)
+    e.tick(NOW+21)
+    save=e.save
+    def broken():
+        raise OSError("disk")
+    monkeypatch.setattr(e,"tick",lambda now:(monkeypatch.setattr(e,"save",broken),Engine.tick(e,now)))
+    monkeypatch.setattr(e,"command",lambda action:None)
+    assert not e.step(NOW+41)
+    monkeypatch.setattr(e,"save",save)
+    Engine.tick(e,NOW+43)
+    assert any("suspended" in x["message"] for x in e.s["events"])
+
+
+def test_engine_retries_promptly_after_a_failed_tick(e,monkeypatch):
+    waits=[]
+    async def idle(symbol):
+        await asyncio.Event().wait()
+    for name in ("poll","stream","trade_stream"):
+        monkeypatch.setattr(e.feed,name,idle)
+    monkeypatch.setattr(e,"tick",lambda now:1/0)
+    async def sleep(seconds):
+        waits.append(seconds)
+        if len(waits)==2:
+            raise asyncio.CancelledError
+    monkeypatch.setattr(service.asyncio,"sleep",sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(service.run(e))
+    assert waits==[2,2]
 
 
 # Emergency Stop
